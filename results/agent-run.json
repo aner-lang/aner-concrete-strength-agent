@@ -11,29 +11,101 @@
   "unit": "MPa",
   "agent_direct_exact_matches": 83,
   "wrong_scope": "training_28d",
-  "wrong_scope_diagnostic": "notebook cell:1:20: error[R4901]: agent.call_tool: tool proposal differs from the scientist's granted scope",
+  "wrong_scope_diagnostic": "notebook cell:1:21: error[R4901]: agent.call_tool: tool proposal differs from the scientist's granted scope",
   "screen_report": [
     "Training recipes: 333; candidates: 83",
     "Measured at or above target: 13; shortlist hits: 5",
     "Blind expected hits: 0.7831325301204819",
     "Candidate MAE (MPa): ridge 5.155884092552211; training mean 11.812477718682539"
   ],
-  "second_review": {
-    "question_with_queues": "Binder: 123, 137, 909, 829, 130. Ridge: 123, 829, 137, 754, 130. Which is the first formulation the binder rule selects that Ridge leaves out? Return only its row ID.",
-    "model_reply": "909",
-    "proposal": {
-      "kind": "call",
-      "tool": "predict_strength",
-      "arguments": {
-        "scope": "review_row_909"
-      }
+  "notebook_sha256": "17930e9663b0672fb4451ec5869f0bbcb5e8a5e195c05761ab26f498ae4c53d0",
+  "session": "One fitted model, one batch screen and one frozen five-recipe queue. Only the question and review cells were rerun for each follow-up before opening outcomes.",
+  "follow_ups": [
+    {
+      "question": "Which mix does the ratio rule add that the fitted model leaves out?",
+      "policy": "binder_only",
+      "row_id": 909,
+      "cement_kg_m3": 313.0,
+      "prediction_mpa": 55.647581165408546,
+      "observed_mpa": 44.52,
+      "tool_requests": 1,
+      "predictions": 1,
+      "proposal": {
+        "kind": "call",
+        "tool": "predict_strength",
+        "arguments": {
+          "scope": "review_row_909"
+        }
+      },
+      "decision": "reviewed and dispatched"
     },
-    "prediction_count": 1,
-    "row_id": 909,
-    "prediction_mpa": 55.647581165408546,
-    "source_recipe_measured_mpa": 44.52,
-    "alternate_id_tested": "754",
-    "alternate_id_result": "Proposed ID differs from the first eligible disagreement"
+    {
+      "question": "Which mix did the fitted model promote that the binder rule would pass over?",
+      "policy": "ridge_only",
+      "row_id": 754,
+      "cement_kg_m3": 540.0,
+      "prediction_mpa": 61.87779703110652,
+      "observed_mpa": 67.31,
+      "tool_requests": 1,
+      "predictions": 1,
+      "proposal": {
+        "kind": "call",
+        "tool": "predict_strength",
+        "arguments": {
+          "scope": "review_row_754"
+        }
+      },
+      "decision": "reviewed and dispatched"
+    },
+    {
+      "question": "Of the five mixes we would send to the lab, which uses the least cement per cubic metre?",
+      "policy": "lowest_cement_in_ridge_queue",
+      "row_id": 130,
+      "cement_kg_m3": 362.6,
+      "prediction_mpa": 60.498703590105514,
+      "observed_mpa": 71.3,
+      "tool_requests": 1,
+      "predictions": 1,
+      "proposal": {
+        "kind": "call",
+        "tool": "predict_strength",
+        "arguments": {
+          "scope": "review_row_130"
+        }
+      },
+      "decision": "reviewed and dispatched"
+    },
+    {
+      "question": "Which mix costs least?",
+      "policy": "unsupported",
+      "row_id": null,
+      "cement_kg_m3": null,
+      "prediction_mpa": null,
+      "observed_mpa": null,
+      "tool_requests": 0,
+      "predictions": 0,
+      "proposal": null,
+      "decision": "No supported comparison for this question"
+    }
+  ],
+  "unknown_native_policy": {
+    "input": "price_per_m3",
+    "result": "No supported comparison for this question"
   },
-  "notebook_sha256": "61731e5879e9d2b7e673f72a9787db7ae83d88235813e9d663655ce4c2e6d233"
+  "development_observations": [
+    {
+      "question": "Of the five mixes we would send to the lab, which uses the least Portland cement per cubic metre?",
+      "context": "Preliminary catalog and wording before aligning the ingredient name with UCI.",
+      "policy": "unsupported",
+      "tool_requests": 0,
+      "predictions": 0
+    },
+    {
+      "question": "Of the five mixes we would send to the lab, which uses the least cement per cubic metre?",
+      "context": "Earlier catalog, before explaining that the model routes to software with the ingredient data. The final catalog and the same user question produced the accepted row 130 above.",
+      "policy": "unsupported",
+      "tool_requests": 0,
+      "predictions": 0
+    }
+  ]
 }
