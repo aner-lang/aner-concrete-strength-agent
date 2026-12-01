@@ -1,0 +1,39 @@
+{
+  "runtime": "Aner 0.1.2",
+  "model": "qwen2.5:14b-instruct",
+  "proposal": {
+    "kind": "call",
+    "tool": "predict_strength",
+    "arguments": {
+      "scope": "candidate_28d"
+    }
+  },
+  "unit": "MPa",
+  "agent_direct_exact_matches": 83,
+  "wrong_scope": "training_28d",
+  "wrong_scope_diagnostic": "notebook cell:1:20: error[R4901]: agent.call_tool: tool proposal differs from the scientist's granted scope",
+  "screen_report": [
+    "Training recipes: 333; candidates: 83",
+    "Measured at or above target: 13; shortlist hits: 5",
+    "Blind expected hits: 0.7831325301204819",
+    "Candidate MAE (MPa): ridge 5.155884092552211; training mean 11.812477718682539"
+  ],
+  "second_review": {
+    "question_with_queues": "Binder: 123, 137, 909, 829, 130. Ridge: 123, 829, 137, 754, 130. Which is the first formulation the binder rule selects that Ridge leaves out? Return only its row ID.",
+    "model_reply": "909",
+    "proposal": {
+      "kind": "call",
+      "tool": "predict_strength",
+      "arguments": {
+        "scope": "review_row_909"
+      }
+    },
+    "prediction_count": 1,
+    "row_id": 909,
+    "prediction_mpa": 55.647581165408546,
+    "source_recipe_measured_mpa": 44.52,
+    "alternate_id_tested": "754",
+    "alternate_id_result": "Proposed ID differs from the first eligible disagreement"
+  },
+  "notebook_sha256": "61731e5879e9d2b7e673f72a9787db7ae83d88235813e9d663655ce4c2e6d233"
+}

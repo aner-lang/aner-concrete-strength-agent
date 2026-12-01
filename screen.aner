@@ -1,0 +1,97 @@
+// Run from the application directory with Aner 0.1.2.
+// This offline reference executes the predictor directly. See lab-agent.anernb for the live tool call.
+import aner.data
+import aner.math
+import aner.ml
+import aner.tensor
+
+let schema = data.schema()
+    .column("row_id", "Int64", false).column("split", "String", false)
+    .column("cement", "Float64", false).column("slag", "Float64", false)
+    .column("fly_ash", "Float64", false).column("water", "Float64", false)
+    .column("superplasticizer", "Float64", false)
+    .column("coarse", "Float64", false).column("fine", "Float64", false)
+    .column("strength_mpa", "Float64", true)
+let source = data.scan_csv("data/formulations.csv", schema, "NA")
+let density = "kg/m3"
+let study = data.frame(source.collect(), "row_id", "split", "strength_mpa",
+    List("", "", density, density, density, density, density, density, density, "MPa"))
+let parts = study.partition_groups(List("train"), List(), List("candidate"))
+let model = ml.ridge(alpha: 1.0, standardize: true).fit(parts.train())
+let candidates = parts.test().features()
+let budget = 5
+let target_mpa = 50.0
+
+fn shortlist(forecast: ContextPrediction, slots: Int64) -> Result<List, String> {
+    let values = forecast.values()
+    if slots < 1 || slots > values.rows() { return Result.err("Invalid test budget") }
+    let chosen = List()
+    for slot in Range(slots) {
+        var best = -1
+        for i in Range(values.rows()) {
+            if !chosen.contains(i) {
+                if best < 0 || values.value(i, 0) > values.value(best, 0) ||
+                    (values.value(i, 0) == values.value(best, 0) && forecast.row_id(i) < forecast.row_id(best)) {
+                    best = i
+                }
+            }
+        }
+        chosen.append(best)
+    }
+    return Result.ok(chosen)
+}
+
+let forecast = model.predict(candidates)
+let queue = shortlist(forecast, budget).unwrap()
+
+fn measured_key(forecast: ContextPrediction, table: DataTable) -> Result<Dictionary, String> {
+    let measured = Dictionary()
+    if table.rows() != forecast.values().rows() { return Result.err("Outcome count differs") }
+    for i in Range(table.rows()) {
+        let id = table.integer(i, "row_id")
+        if measured.contains(id) { return Result.err("Duplicate outcome ID " + String(id)) }
+        measured.set(id, table.number(i, "strength_mpa"))
+    }
+    for i in Range(table.rows()) {
+        if !measured.contains(forecast.row_id(i)) { return Result.err("Missing outcome ID") }
+    }
+    return Result.ok(measured)
+}
+
+// Open the answer key only after freezing the ranking.
+let key_schema = data.schema().column("row_id", "Int64", false).column("strength_mpa", "Float64", false)
+let key = data.scan_csv("data/outcomes.csv", key_schema, "NA").collect()
+let measured = measured_key(forecast, key).unwrap()
+let train_mean = source.filter(data.col("split") == "train").summarize(1048576, 64).mean("strength_mpa")
+let values = forecast.values()
+var eligible = 0
+var hits = 0
+var absolute_error = 0.0
+var baseline_error = 0.0
+for i in Range(values.rows()) {
+    let observed = cast<Float64>(measured.get(forecast.row_id(i)))
+    if observed >= target_mpa { eligible = eligible + 1 }
+    absolute_error = absolute_error + math.abs(values.value(i, 0) - observed)
+    baseline_error = baseline_error + math.abs(train_mean - observed)
+}
+print("rank,row_id,predicted_mpa,observed_mpa")
+for rank in Range(queue.len()) {
+    let i = cast<Int64>(queue.get(rank))
+    let id = forecast.row_id(i)
+    let observed = cast<Float64>(measured.get(id))
+    if observed >= target_mpa { hits = hits + 1 }
+    print(String(rank + 1) + "," + String(id) + "," + String(values.value(i, 0)) + "," + String(observed))
+}
+let count = Float64(values.rows())
+print("Training recipes: " + String(parts.train().rows()) + "; candidates: " + String(values.rows()))
+print("Measured at or above target: " + String(eligible) + "; shortlist hits: " + String(hits))
+print("Blind expected hits: " + String(Float64(budget * eligible) / count))
+print("Candidate MAE (MPa): ridge " + String(absolute_error / count) + "; training mean " + String(baseline_error / count))
+
+// The final CSV block reproduces results/predictions.csv, including its header.
+print("row_id,predicted_mpa,observed_mpa")
+for i in Range(values.rows()) {
+    let id = forecast.row_id(i)
+    let observed = cast<Float64>(measured.get(id))
+    print(String(id) + "," + String(values.value(i, 0)) + "," + String(observed))
+}

@@ -1,0 +1,6 @@
+*.aner text eol=lf
+*.anernb text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.csv text eol=lf
+data/concrete-uci.csv -text

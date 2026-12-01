@@ -1,0 +1,337 @@
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "id": "opening",
+      "metadata": {},
+      "source": [
+        "# Five tests for 28-day concrete\n",
+        "\n",
+        "Run the cells individually from the application directory with Aner 0.1.2 and local Ollama serving `qwen2.5:14b-instruct`. The offline companion `screen.aner` reproduces the scientific analysis directly. The published CSV files support a retrospective screening exercise."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "prepare",
+      "metadata": {},
+      "source": [
+        "import aner.data\n",
+        "import aner.math\n",
+        "import aner.ml\n",
+        "import aner.tensor\n",
+        "\n",
+        "let schema = data.schema()\n",
+        "    .column(\"row_id\", \"Int64\", false).column(\"split\", \"String\", false)\n",
+        "    .column(\"cement\", \"Float64\", false).column(\"slag\", \"Float64\", false)\n",
+        "    .column(\"fly_ash\", \"Float64\", false).column(\"water\", \"Float64\", false)\n",
+        "    .column(\"superplasticizer\", \"Float64\", false)\n",
+        "    .column(\"coarse\", \"Float64\", false).column(\"fine\", \"Float64\", false)\n",
+        "    .column(\"strength_mpa\", \"Float64\", true)\n",
+        "let source = data.scan_csv(\"data/formulations.csv\", schema, \"NA\")\n",
+        "let density = \"kg/m3\"\n",
+        "let study = data.frame(source.collect(), \"row_id\", \"split\", \"strength_mpa\",\n",
+        "    List(\"\", \"\", density, density, density, density, density, density, density, \"MPa\"))\n",
+        "let parts = study.partition_groups(List(\"train\"), List(), List(\"candidate\"))\n",
+        "let model = ml.ridge(alpha: 1.0, standardize: true).fit(parts.train())\n",
+        "let candidates = parts.test().features()\n",
+        "let budget = 5\n",
+        "let target_mpa = 50.0\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "mask",
+      "metadata": {},
+      "source": [
+        "The candidate response field is masked. Fit Ridge regression on the training recipes, with training-only standardization. Ingredient amounts are kg/m³ and strength is MPa."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "rank-functions",
+      "metadata": {},
+      "source": [
+        "fn shortlist(forecast: ContextPrediction, slots: Int64) -> Result<List, String> {\n",
+        "    let values = forecast.values()\n",
+        "    if slots < 1 || slots > values.rows() { return Result.err(\"Invalid test budget\") }\n",
+        "    let chosen = List()\n",
+        "    for slot in Range(slots) {\n",
+        "        var best = -1\n",
+        "        for i in Range(values.rows()) {\n",
+        "            if !chosen.contains(i) {\n",
+        "                if best < 0 || values.value(i, 0) > values.value(best, 0) ||\n",
+        "                    (values.value(i, 0) == values.value(best, 0) && forecast.row_id(i) < forecast.row_id(best)) {\n",
+        "                    best = i\n",
+        "                }\n",
+        "            }\n",
+        "        }\n",
+        "        chosen.append(best)\n",
+        "    }\n",
+        "    return Result.ok(chosen)\n",
+        "}\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "propose",
+      "metadata": {},
+      "source": [
+        "## Request the screen\n",
+        "\n",
+        "The scientist grants one named population and one read-only function. The local language model receives the request and tool schema. Inspect its proposed function and scope below."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "proposal",
+      "metadata": {},
+      "source": [
+        "import aner.agent\n",
+        "import aner.llm\n",
+        "\n",
+        "fn predict_strength(model: FittedRidge, recipes: AdaptiveFrame) -> ContextPrediction {\n",
+        "    return model.predict(recipes)\n",
+        "}\n",
+        "let tool = agent.register_tool(predict_strength, \"read_only\")\n",
+        "let local = llm.client(provider: \"ollama\", model: \"qwen2.5:14b-instruct\",\n",
+        "    endpoint: \"http://127.0.0.1:11434\", timeout_ms: 120000)\n",
+        "let scope = \"candidate_28d\"\n",
+        "let request = \"We have five lab slots. Screen the candidate 28-day concrete mixes for a 50 MPa target.\"\n",
+        "let proposal = llm.tool_turn(local, tool, scope, request)\n",
+        "print(proposal.model())\n",
+        "print(proposal.text())\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "review",
+      "metadata": {},
+      "source": [
+        "## Review before dispatch\n",
+        "\n",
+        "Continue only if the proposal names `predict_strength` with scope `candidate_28d`. Stop here to withhold execution. The next cell supplies the fitted predictor and the seven candidate ingredients."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "dispatch",
+      "metadata": {},
+      "source": [
+        "let forecast = agent.call_tool(tool, proposal, scope, model, candidates)\n",
+        "print(forecast.unit())\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "id": "freeze",
+      "metadata": {},
+      "source": [
+        "let queue = shortlist(forecast, budget).unwrap()\n",
+        "print(\"Frozen shortlist (row IDs in testing order)\")\n",
+        "for rank in Range(queue.len()) { print(forecast.row_id(cast<Int64>(queue.get(rank)))) }\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "compare-queues",
+      "metadata": {},
+      "source": [
+        "## Investigate a disagreement before opening the measurements\n",
+        "\n",
+        "The lab asks which candidate the water-to-binder rule would add in place of a Ridge choice. Give Qwen only the two ranked lists of IDs. Aner independently finds the first eligible disagreement and checks the model's answer before offering a one-formulation prediction. The binder queue is the first table printed by `binder_baseline.aner`. Neither list contains a measured strength."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "ask-for-disagreement",
+      "metadata": {},
+      "source": [
+        "let binder_schema = data.schema().column(\"rank\", \"Int64\", false)\n",
+        "    .column(\"row_id\", \"Int64\", false).column(\"water_to_binder\", \"Float64\", false)\n",
+        "let binder_table = data.scan_csv(\"results/binder-queue.csv\", binder_schema, \"NA\").collect()\n",
+        "let binder_ids = List()\n",
+        "let ridge_ids = List()\n",
+        "for i in Range(budget) {\n",
+        "    binder_ids.append(String(binder_table.integer(i, \"row_id\")))\n",
+        "    ridge_ids.append(String(forecast.row_id(cast<Int64>(queue.get(i)))))\n",
+        "}\n",
+        "let question = \"Which is the first formulation the binder rule selects that Ridge leaves out? Return only its row ID.\"\n",
+        "let note = \"Binder: \" + \", \".join(binder_ids) + \". Ridge: \" + \", \".join(ridge_ids) + \". \" + question\n",
+        "let choice = local.chat(List(llm.message(\"user\", note)), max_tokens: 12, temperature: 0.0)\n",
+        "print(note)\n",
+        "print(choice.text())"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "id": "validate-disagreement",
+      "metadata": {},
+      "source": [
+        "fn checked_disagreement(reply: String, primary: List, secondary: List) -> Result<String, String> {\n",
+        "    for i in Range(primary.len()) {\n",
+        "        let id = cast<String>(primary.get(i))\n",
+        "        if !secondary.contains(id) {\n",
+        "            if reply.trim() == id { return Result.ok(id) }\n",
+        "            return Result.err(\"Proposed ID differs from the first eligible disagreement\")\n",
+        "        }\n",
+        "    }\n",
+        "    return Result.err(\"Both lists select the same formulations\")\n",
+        "}\n",
+        "fn index_of_id(prediction: ContextPrediction, id: String) -> Result<Int64, String> {\n",
+        "    for i in Range(prediction.values().rows()) {\n",
+        "        if String(prediction.row_id(i)) == id { return Result.ok(i) }\n",
+        "    }\n",
+        "    return Result.err(\"Row is outside the screened pool\")\n",
+        "}\n",
+        "let disputed = checked_disagreement(choice.text(), binder_ids, ridge_ids).unwrap()\n",
+        "let position = index_of_id(forecast, disputed).unwrap()\n",
+        "let audit_scope = \"review_row_\" + disputed\n",
+        "let audit_proposal = llm.tool_turn(local, tool, audit_scope, \"Review the disputed concrete formulation.\")\n",
+        "print(audit_proposal.text())"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "review-disagreement",
+      "metadata": {},
+      "source": [
+        "Inspect the proposal and ID. Continue to grant the predictor one candidate row. This second look explains the disagreement without spending a sixth test slot or changing the frozen ranking."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "dispatch-disagreement",
+      "metadata": {},
+      "source": [
+        "let one_recipe = candidates.slice(position, position + 1)\n",
+        "let review = agent.call_tool(tool, audit_proposal, audit_scope, model, one_recipe)\n",
+        "print(\"Disputed row \" + String(review.row_id(0)) + \" | Ridge \" + String(review.values().value(0, 0)) + \" \" + review.unit())"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "id": "compare",
+      "metadata": {},
+      "source": [
+        "## Check and unblind\n",
+        "\n",
+        "Compare the returned row identities, units and individual predictions to the native calculation. The retrospective evaluator first joins the answer key after the five selections are fixed."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "id": "parity",
+      "metadata": {},
+      "source": [
+        "fn matched_predictions(left: ContextPrediction, right: ContextPrediction) -> Result<Int64, String> {\n",
+        "    let a = left.values()\n",
+        "    let b = right.values()\n",
+        "    if a.rows() != b.rows() || left.unit() != right.unit() { return Result.err(\"Population or unit differs\") }\n",
+        "    for i in Range(a.rows()) {\n",
+        "        if left.row_id(i) != right.row_id(i) || a.value(i, 0) != b.value(i, 0) {\n",
+        "            return Result.err(\"Agent and direct outputs differ at index \" + String(i))\n",
+        "        }\n",
+        "    }\n",
+        "    return Result.ok(a.rows())\n",
+        "}\n",
+        "let direct = model.predict(candidates)\n",
+        "print(\"Exact agent/direct matches: \" + String(matched_predictions(forecast, direct).unwrap()))\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "id": "check-key",
+      "metadata": {},
+      "source": [
+        "fn measured_key(forecast: ContextPrediction, table: DataTable) -> Result<Dictionary, String> {\n",
+        "    let measured = Dictionary()\n",
+        "    if table.rows() != forecast.values().rows() { return Result.err(\"Outcome count differs\") }\n",
+        "    for i in Range(table.rows()) {\n",
+        "        let id = table.integer(i, \"row_id\")\n",
+        "        if measured.contains(id) { return Result.err(\"Duplicate outcome ID \" + String(id)) }\n",
+        "        measured.set(id, table.number(i, \"strength_mpa\"))\n",
+        "    }\n",
+        "    for i in Range(table.rows()) {\n",
+        "        if !measured.contains(forecast.row_id(i)) { return Result.err(\"Missing outcome ID\") }\n",
+        "    }\n",
+        "    return Result.ok(measured)\n",
+        "}\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "id": "unblind",
+      "metadata": {},
+      "source": [
+        "// Open the answer key only after freezing the ranking.\n",
+        "let key_schema = data.schema().column(\"row_id\", \"Int64\", false).column(\"strength_mpa\", \"Float64\", false)\n",
+        "let key = data.scan_csv(\"data/outcomes.csv\", key_schema, \"NA\").collect()\n",
+        "let measured = measured_key(forecast, key).unwrap()\n",
+        "let train_mean = source.filter(data.col(\"split\") == \"train\").summarize(1048576, 64).mean(\"strength_mpa\")\n",
+        "let values = forecast.values()\n",
+        "var eligible = 0\n",
+        "var hits = 0\n",
+        "var absolute_error = 0.0\n",
+        "var baseline_error = 0.0\n",
+        "for i in Range(values.rows()) {\n",
+        "    let observed = cast<Float64>(measured.get(forecast.row_id(i)))\n",
+        "    if observed >= target_mpa { eligible = eligible + 1 }\n",
+        "    absolute_error = absolute_error + math.abs(values.value(i, 0) - observed)\n",
+        "    baseline_error = baseline_error + math.abs(train_mean - observed)\n",
+        "}\n",
+        "print(\"rank,row_id,predicted_mpa,observed_mpa\")\n",
+        "for rank in Range(queue.len()) {\n",
+        "    let i = cast<Int64>(queue.get(rank))\n",
+        "    let id = forecast.row_id(i)\n",
+        "    let observed = cast<Float64>(measured.get(id))\n",
+        "    if observed >= target_mpa { hits = hits + 1 }\n",
+        "    print(String(rank + 1) + \",\" + String(id) + \",\" + String(values.value(i, 0)) + \",\" + String(observed))\n",
+        "}\n",
+        "let count = Float64(values.rows())\n",
+        "print(\"Training recipes: \" + String(parts.train().rows()) + \"; candidates: \" + String(values.rows()))\n",
+        "print(\"Measured at or above target: \" + String(eligible) + \"; shortlist hits: \" + String(hits))\n",
+        "print(\"Blind expected hits: \" + String(Float64(budget * eligible) / count))\n",
+        "print(\"Candidate MAE (MPa): ridge \" + String(absolute_error / count) + \"; training mean \" + String(baseline_error / count))\n"
+      ],
+      "execution_count": null,
+      "outputs": []
+    }
+  ],
+  "metadata": {
+    "aner": {
+      "execution_mode": "persistent-session",
+      "runtime_mode": "production"
+    },
+    "kernelspec": {
+      "display_name": "Aner",
+      "language": "aner",
+      "name": "aner"
+    },
+    "language_info": {
+      "name": "aner",
+      "file_extension": ".aner"
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 5
+}

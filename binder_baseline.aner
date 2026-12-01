@@ -1,0 +1,53 @@
+// Rank the same candidate pool without a fitted model or a language model.
+import aner.data
+
+fn water_to_binder(mixes: DataTable, row: Int64) -> Float64 {
+    let binder = mixes.number(row, "cement") + mixes.number(row, "slag") + mixes.number(row, "fly_ash")
+    return mixes.number(row, "water") / binder
+}
+
+let schema = data.schema().column("row_id", "Int64", false).column("split", "String", false)
+    .column("cement", "Float64", false).column("slag", "Float64", false)
+    .column("fly_ash", "Float64", false).column("water", "Float64", false)
+    .column("superplasticizer", "Float64", false).column("coarse", "Float64", false)
+    .column("fine", "Float64", false).column("strength_mpa", "Float64", true)
+let mixes = data.scan_csv("data/formulations.csv", schema, "NA")
+    .filter(data.col("split") == "candidate").collect(1000, 1048576, 128)
+
+let chosen = Dictionary()
+let queue = List()
+print("rank,row_id,water_to_binder")
+for slot in Range(5) {
+    var best = -1
+    for row in Range(mixes.rows()) {
+        let id = mixes.integer(row, "row_id")
+        if !chosen.contains(String(id)) {
+            let ratio = water_to_binder(mixes, row)
+            if best < 0 || ratio < water_to_binder(mixes, best) ||
+                (ratio == water_to_binder(mixes, best) && id < mixes.integer(best, "row_id")) {
+                best = row
+            }
+        }
+    }
+    let id = mixes.integer(best, "row_id")
+    chosen.set(String(id), true)
+    queue.append(id)
+    print(String(slot + 1) + "," + String(id) + "," + String(water_to_binder(mixes, best)))
+}
+
+// Only now open the outcome key and score the five fixed IDs.
+let key = data.schema().column("row_id", "Int64", false).column("strength_mpa", "Float64", false)
+let observed = data.scan_csv("data/outcomes.csv", key, "NA").collect(1000, 1048576, 128)
+let strengths = Dictionary()
+for row in Range(observed.rows()) {
+    strengths.set(String(observed.integer(row, "row_id")), observed.number(row, "strength_mpa"))
+}
+var hits = 0
+print("row_id,observed_mpa")
+for slot in Range(queue.len()) {
+    let id = cast<Int64>(queue.get(slot))
+    let measured = cast<Float64>(strengths.get(String(id)))
+    if measured >= 50.0 { hits += 1 }
+    print(String(id) + "," + String(measured))
+}
+print("reached 50 MPa: " + String(hits) + " of " + String(queue.len()))
